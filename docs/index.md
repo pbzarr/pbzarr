@@ -4,6 +4,8 @@ pbzarr is a single store for genomic sequencing data that allows for joint compu
 
 A store is a Zarr v3 group: a directory, a ZIP file, or a location in cloud object storage. It opens as one [xarray](https://docs.xarray.dev/) Dataset. See [Data model](concepts/data-model.md) for the details.
 
+Check out our [preprint](https://www.biorxiv.org/content/10.64898/2026.11.16.767130v1) and the accompanying [slides](slides/pbzarr-intro.html).
+
 ## Install
 
 The Python package needs Python 3.12 or later:
