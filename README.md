@@ -11,6 +11,8 @@ pbzarr is a library for storing and analyzing genomic measurements at base-pair 
 
 pbzarr uses [Zarr](https://zarr.dev/), an existing format for compressed arrays. It adds conventions for genomic coordinates and column labels, plus tools to import and analyze the data.
 
+Check out our [preprint](https://www.biorxiv.org/content/10.64898/2026.11.16.767130v1) and the accompanying [slides](https://pbzarr.github.io/slides/pbzarr-intro.html).
+
 ## Motivation
 
 Most bioinformatics files (BAM, BED, bigWig) hold data for one sample. And this makes sense, because most primary bionformatics analyses (i.e alignment) are sample independent. But many downstream analyses need comparisons across samples, over the whole genome or in regions of interest. That means opening each sample's files, reading the relevant data, performing computations, and storing the result.
