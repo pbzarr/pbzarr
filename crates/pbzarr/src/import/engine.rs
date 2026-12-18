@@ -27,7 +27,6 @@
 use std::any::Any;
 use std::collections::HashMap;
 use std::collections::hash_map::Entry;
-use std::num::NonZeroU64;
 use std::ops::Range;
 use std::panic::{self, AssertUnwindSafe};
 use std::sync::atomic::{AtomicBool, AtomicU64, AtomicUsize, Ordering};
@@ -35,15 +34,11 @@ use std::sync::{Arc, Condvar, Mutex, MutexGuard, PoisonError};
 use std::thread;
 use std::time::{Duration, Instant};
 
+use crate::shard::ShardCodec;
 use crossbeam_channel::bounded;
 use log::{debug, info, warn};
 use ndarray::{Array2, ArrayViewMut1, ArrayViewMut2, Axis, s};
-use zarrs::array::codec::{ShardingCodecConfiguration, ShardingIndexLocation};
-use zarrs::array::data_type::uint64;
-use zarrs::array::{
-    Array, ArrayBytes, ArrayMetadata, ArrayShardedExt, ArraySubset, ArrayToBytesCodecTraits,
-    BytesRepresentation, CodecChain, CodecOptions, DataType, Element, FillValue,
-};
+use zarrs::array::{Array, ArrayShardedExt, ArraySubset, CodecOptions, Element, FillValue};
 use zarrs::storage::ReadableWritableListableStorageTraits;
 
 use super::destination::Destination;
@@ -278,9 +273,9 @@ macro_rules! tile_buffer {
                             &padded
                         };
                         let values = full.as_slice().expect("standard layout");
-                        let bytes = <$ty as Element>::to_array_bytes(&codec.data_type, values)
+                        let bytes = <$ty as Element>::to_array_bytes(codec.array().data_type(), values)
                             .map_err(|e| PbzError::Store(format!("encode inner chunk: {e}")))?;
-                        codec.encode(bytes, fill)
+                        codec.encode(bytes)
                     } )*
                 }
             }
@@ -326,146 +321,6 @@ tile_buffer! {
     F32 => f32,
     F64 => f64,
     Bool => bool,
-}
-
-/// The inner and index codecs of a shard-aligned target, so a worker can
-/// encode each inner chunk as its buffer closes and write the shard as the
-/// sharding codec lays it out.
-struct ShardCodec {
-    inner: CodecChain,
-    index: CodecChain,
-    index_location: ShardingIndexLocation,
-    index_len: usize,
-    data_type: DataType,
-    /// `[rows]` or `[rows, columns]` of one inner chunk.
-    inner_shape: Vec<NonZeroU64>,
-    /// `[chunks along positions, (chunks along columns,) 2]`.
-    index_shape: Vec<NonZeroU64>,
-    chunk_rows: usize,
-    chunk_cols: usize,
-    /// Inner chunks per shard along the column axis; 1 for rank-1 tracks.
-    col_chunks: u64,
-    opts: CodecOptions,
-}
-
-impl ShardCodec {
-    fn new(
-        array: &Array<dyn ReadableWritableListableStorageTraits>,
-        rank: usize,
-        chunk_len: u64,
-        col_chunk: u64,
-        shard_pos: u64,
-        shard_col: u64,
-    ) -> Result<Self> {
-        let err = |e: String| PbzError::Metadata(format!("sharding codec: {e}"));
-        let ArrayMetadata::V3(meta) = array.metadata() else {
-            return Err(err("expected zarr v3 metadata".into()));
-        };
-        let sharding = meta
-            .codecs
-            .iter()
-            .find(|c| c.name() == "sharding_indexed")
-            .ok_or_else(|| err("no sharding_indexed codec".into()))?;
-        let ShardingCodecConfiguration::V1(config) = sharding
-            .to_typed_configuration::<ShardingCodecConfiguration>()
-            .map_err(|e| err(e.to_string()))?
-        else {
-            return Err(err("unsupported configuration version".into()));
-        };
-        let inner = CodecChain::from_metadata(&config.codecs).map_err(|e| err(e.to_string()))?;
-        let index =
-            CodecChain::from_metadata(&config.index_codecs).map_err(|e| err(e.to_string()))?;
-        let nz = |v: u64| NonZeroU64::new(v).ok_or_else(|| err("zero chunk extent".into()));
-        let col_chunks = if rank == 1 { 1 } else { shard_col / col_chunk };
-        let (inner_shape, index_shape) = if rank == 1 {
-            (
-                vec![nz(chunk_len)?],
-                vec![nz(shard_pos / chunk_len)?, nz(2)?],
-            )
-        } else {
-            (
-                vec![nz(chunk_len)?, nz(col_chunk)?],
-                vec![nz(shard_pos / chunk_len)?, nz(col_chunks)?, nz(2)?],
-            )
-        };
-        let index_len = match index
-            .encoded_representation(&index_shape, &uint64(), &FillValue::from(u64::MAX))
-            .map_err(|e| err(e.to_string()))?
-        {
-            BytesRepresentation::FixedSize(n) => n as usize,
-            other => return Err(err(format!("shard index is not fixed size: {other}"))),
-        };
-        Ok(Self {
-            inner,
-            index,
-            index_location: config.index_location,
-            index_len,
-            data_type: array.data_type().clone(),
-            inner_shape,
-            index_shape,
-            chunk_rows: chunk_len as usize,
-            chunk_cols: if rank == 1 { 1 } else { col_chunk as usize },
-            col_chunks,
-            opts: CodecOptions::default().with_concurrent_target(1),
-        })
-    }
-
-    fn encode(&self, bytes: ArrayBytes<'_>, fill: &FillValue) -> Result<Option<Vec<u8>>> {
-        if bytes.is_fill_value(fill) {
-            return Ok(None);
-        }
-        let encoded = self
-            .inner
-            .encode(bytes, &self.inner_shape, &self.data_type, fill, &self.opts)
-            .map_err(|e| PbzError::Store(format!("encode inner chunk: {e}")))?;
-        // The compressor allocates for the uncompressed size; the shard
-        // group keeps this until the shard is stored.
-        let mut encoded = encoded.into_owned();
-        encoded.shrink_to_fit();
-        Ok(Some(encoded))
-    }
-
-    /// Lays out encoded inner chunks in index order plus the shard index,
-    /// the same bytes the sharding codec writes with C write order.
-    fn assemble(&self, mut chunks: Vec<(usize, Vec<u8>)>) -> Result<Vec<u8>> {
-        chunks.sort_unstable_by_key(|(i, _)| *i);
-        let n_index: usize = self.index_shape.iter().map(|d| d.get() as usize).product();
-        let mut index = vec![u64::MAX; n_index];
-        let data_len: usize = chunks.iter().map(|(_, c)| c.len()).sum();
-        let mut out = Vec::with_capacity(data_len + self.index_len);
-        let base = match self.index_location {
-            ShardingIndexLocation::Start => self.index_len,
-            ShardingIndexLocation::End => 0,
-        };
-        if base > 0 {
-            out.resize(base, 0);
-        }
-        for (i, chunk) in &chunks {
-            index[2 * i] = out.len() as u64;
-            index[2 * i + 1] = chunk.len() as u64;
-            out.extend_from_slice(chunk);
-        }
-        drop(chunks);
-        let raw: Vec<u8> = index.iter().flat_map(|v| v.to_ne_bytes()).collect();
-        let encoded = self
-            .index
-            .encode(
-                ArrayBytes::from(raw),
-                &self.index_shape,
-                &uint64(),
-                &FillValue::from(u64::MAX),
-                &self.opts,
-            )
-            .map_err(|e| PbzError::Store(format!("encode shard index: {e}")))?;
-        if encoded.len() != self.index_len {
-            return Err(PbzError::Store("shard index size mismatch".into()));
-        }
-        match self.index_location {
-            ShardingIndexLocation::Start => out[..self.index_len].copy_from_slice(&encoded),
-            ShardingIndexLocation::End => out.extend_from_slice(&encoded),
-        }
-        Ok(out)
-    }
 }
 
 /// Resolved write geometry for one target track.
@@ -1218,14 +1073,7 @@ impl RunCtx<'_> {
         let name = geom.track.name();
         let write_start = Instant::now();
         if !encoded.is_empty() {
-            let shard = codec.assemble(encoded)?;
-            // SAFETY: `assemble` lays the shard out with this array's own
-            // sharding codecs, which are its only codecs.
-            unsafe {
-                geom.array
-                    .store_encoded_chunk(indices, zarrs::storage::Bytes::from(shard))
-            }
-            .map_err(|e| PbzError::Store(format!("write {name}: {e}")))?;
+            codec.store(indices, encoded)?;
             self.timings.write.record(write_start.elapsed());
         } else if parts.iter().any(|&(_, _, covered)| covered) {
             // Covered but every value is the fill: a store of fill erases.
@@ -1575,9 +1423,7 @@ fn target_geometries<'t>(
             && target.columns.start.is_multiple_of(shard_col)
             && (target.columns.end.is_multiple_of(shard_col) || target.columns.end == width);
         let shard_codec = if shard_aligned {
-            Some(ShardCodec::new(
-                &array, rank, chunk_len, col_chunk, shard_pos, shard_col,
-            )?)
+            Some(ShardCodec::new(Arc::clone(&array))?)
         } else {
             None
         };
@@ -1906,8 +1752,10 @@ pub(crate) fn run_import<R: ValueReader>(
 
 #[cfg(test)]
 mod tests {
+    use std::num::NonZeroU64;
     use std::path::Path;
     use std::sync::Arc;
+    use zarrs::array::{ArrayMetadata, codec::ShardingCodecConfiguration};
 
     use ndarray::{Ix1, Ix2};
     use tempfile::TempDir;

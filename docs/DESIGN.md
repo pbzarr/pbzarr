@@ -119,7 +119,9 @@ Every `xr.DataArray` and `xr.Dataset` from `open` carries a 0-d coordinate named
 
 `Reference` holds named contigs and derives flat offsets. Regions are 0-based and half-open.
 
-The crate root exports `Dataset`, `Reference`, `GenomicAxis`, `Contig`, `Region`, `TrackConfig`, `Fill`, `Null`, `Import`, `Measurement`, and the error type `PbzError`. Three modules stay public: `pbzarr::import` holds the import configuration and targets, `pbzarr::io` holds the `ValueReader` trait for reader crates, and `pbzarr::stat` holds the region statistics.
+The crate root exports `Dataset`, `Reference`, `GenomicAxis`, `Contig`, `Region`, `TrackConfig`, `Fill`, `Null`, `Import`, `Measurement`, `StreamWriter`, `Values`, and the error type `PbzError`. The three public modules are `pbzarr::import` for import configuration and targets, `pbzarr::io` for the `ValueReader` trait, and `pbzarr::stat` for region statistics.
+
+`Dataset::stream` creates new one-dimensional sharded tracks on a common inner chunk grid. `StreamWriter::write_window` accepts non-overlapping windows in reference order and validates all borrowed `Values` slices before writing. The writer and importer share the shard codec. The writer compresses complete chunks in parallel from the input slices. Each track retains at most one incomplete chunk and one shard of compressed entries across calls, even across contig boundaries. Gaps and omitted chunks read as fill. Each nonempty shard is stored once. `finish` flushes the last shard and publishes the tracks. An encoding or storage error prevents the writer from publishing after a failed window.
 
 An import refuses a track or dimension name that the store keeps for itself: `position`, any `bin_N`, `contig`, `contig_id`, `contig_length`, `contig_md5`, and `reference`.
 
