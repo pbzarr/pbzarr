@@ -2,6 +2,7 @@
 mod metadata;
 mod read;
 mod reference;
+mod stream;
 mod write;
 use crate::{PbzError, Result};
 pub use metadata::{
@@ -13,6 +14,7 @@ use std::{
     path::{Path, PathBuf},
     sync::Arc,
 };
+pub use stream::{StreamWriter, Values};
 pub(crate) use write::DatasetPlan;
 use zarrs::storage::{
     ListableStorage, ReadableStorage, ReadableWritableListableStorage, StorePrefix,

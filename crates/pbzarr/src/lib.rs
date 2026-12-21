@@ -2,7 +2,8 @@
 //! [`Dataset`].
 //!
 //! [`Dataset`] opens, creates and validates a store. [`Import`] writes
-//! per-base data from [`io::ValueReader`] sources into it. [`stat`] reduces a
+//! per-base data from [`io::ValueReader`] sources. [`Dataset::stream`]
+//! accepts computed windows in reference order. [`stat`] reduces a
 //! [`Measurement`] over regions.
 
 mod array;
@@ -14,6 +15,7 @@ pub mod import;
 pub mod io;
 mod measurement;
 mod region_query;
+mod shard;
 pub mod stat;
 mod zip_store;
 
@@ -23,8 +25,8 @@ pub use array::{
 pub use codec_spec::ExplicitArraySpec;
 pub use dataset::{
     BinInterval, Contig, ContigId, Dataset, FORMAT_VERSION, GenomicAxis, Reference, Region, Role,
-    StoredSize, Support, ValidationIssue, ValidationReport, ValidationStatus, VariableInfo,
-    is_zip_store,
+    StoredSize, StreamWriter, Support, ValidationIssue, ValidationReport, ValidationStatus, Values,
+    VariableInfo, is_zip_store,
 };
 pub use error::{PbzError, Result};
 pub use import::{Import, ImportBuilder};
