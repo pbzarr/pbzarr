@@ -202,3 +202,26 @@ fn stream_requires_one_dimensional_tracks_on_a_common_chunk_grid() {
     let matrix = TrackConfig::new(Dtype::I32).columns(vec!["s1".into()]);
     assert!(dataset().stream(vec![("matrix".into(), matrix)]).is_err());
 }
+
+#[test]
+fn stream_checks_the_rank_of_explicit_inner_chunks() {
+    for (shape, valid) in [
+        (json!([2]), true),
+        (json!([]), false),
+        (json!([2, 1]), false),
+    ] {
+        let spec = pbzarr::ExplicitArraySpec::from_value(json!([{
+            "name": "sharding_indexed",
+            "configuration": {
+                "chunk_shape": shape,
+                "codecs": [{"name": "bytes", "configuration": {"endian": "little"}}],
+                "index_codecs": [{"name": "bytes", "configuration": {"endian": "little"}}],
+                "index_location": "end"
+            }
+        }]))
+        .unwrap();
+        let config = TrackConfig::new(Dtype::I32).chunk(8).codecs(spec);
+        let result = dataset().stream(vec![("depth".into(), config)]);
+        assert_eq!(result.is_ok(), valid, "inner shape {shape}");
+    }
+}

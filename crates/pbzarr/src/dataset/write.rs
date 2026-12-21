@@ -428,6 +428,15 @@ impl Dataset {
                     .build(self.writable()?.clone(), &format!("/{name}"))
                     .map_err(storage_error)?,
             );
+            if let Some(inner) = array.effective_subchunk_shape()
+                && inner.as_slice().len() != array.dimensionality()
+            {
+                return Err(PbzError::Metadata(format!(
+                    "track {name:?}: inner chunk rank {} does not match track rank {}",
+                    inner.as_slice().len(),
+                    array.dimensionality()
+                )));
+            }
             let chunk_shape = array
                 .chunk_shape(&vec![0; array.shape().len()])
                 .map_err(storage_error)?;
