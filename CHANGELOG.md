@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.10.0](https://github.com/pbzarr/pbzarr/compare/v0.9.1...v0.10.0) (2026-12-21)
+
+
+### Features
+
+* **pbzarr:** stream ordered windows into sharded tracks ([#35](https://github.com/pbzarr/pbzarr/issues/35)) ([8fc7993](https://github.com/pbzarr/pbzarr/commit/8fc79939f660660799d7d1d197a1c5bb6e50f9af))
+
 ## [0.9.1](https://github.com/pbzarr/pbzarr/compare/v0.9.0...v0.9.1) (2026-11-16)
 
 
